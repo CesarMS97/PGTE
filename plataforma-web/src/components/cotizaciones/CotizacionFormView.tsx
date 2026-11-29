@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { agregarItemCotizacion, eliminarItemCotizacion, finalizarCotizacion } from '@/services/cotizaciones.service';
 import { Plus, Trash2, CheckCircle2, Loader2, Download, MessageSquare, ClipboardCheck, ShieldAlert, ChevronDown, ChevronUp, User, Building2, MapPin, Zap, ArrowUp, ArrowDown } from 'lucide-react';
 import { materialesElectricos } from "@/data/materialesElectricos";
+import { CATEGORIAS_COTIZACION, etiquetaCategoriaCotizacion } from '@/data/categoriasCotizacion';
 
 interface CotizacionFormViewProps {
   proyectoId: string;
@@ -368,9 +369,9 @@ export function CotizacionFormView({
               onChange={(e) => { setTipo(e.target.value); setDescripcion(''); setMaterialManual(false); }}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-medium text-slate-800 focus:bg-white transition-colors"
             >
-              <option value="material">Material / Insumo</option>
-              <option value="mano_obra">Mano de Obra</option>
-              <option value="otro">Otro Costo</option>
+              {CATEGORIAS_COTIZACION.map((categoria) => (
+                <option key={categoria.valor} value={categoria.valor}>{categoria.etiqueta}</option>
+              ))}
             </select>
           </div>
 
@@ -577,7 +578,7 @@ export function CotizacionFormView({
                 {items.length > 0 ? (
                   items.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="p-3 font-bold uppercase text-slate-500 text-[10px]">{item.tipo}</td>
+                      <td className="p-3 font-bold uppercase text-slate-500 text-[10px]">{etiquetaCategoriaCotizacion(item.tipo)}</td>
                       <td className="p-3 font-bold text-slate-900">{item.descripcion}</td>
                       <td className="p-3 text-center font-semibold text-slate-700">{item.cantidad}</td>
                       <td className="p-3 text-right text-slate-600">${formatearCLP(Number(item.precio_unitario))}</td>
@@ -669,7 +670,7 @@ export function CotizacionFormView({
                 {items.map((item, idx) => (
                   <tr key={idx} style={{ background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1' }}>{item.descripcion}</td>
-                    <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'center', textTransform: 'uppercase' }}>{item.tipo}</td>
+                    <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'center', textTransform: 'uppercase' }}>{etiquetaCategoriaCotizacion(item.tipo)}</td>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'center' }}>{item.cantidad}</td>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'right' }}>${formatearCLP(Number(item.precio_unitario))}</td>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'right', fontWeight: 'bold' }}>${formatearCLP(Number(item.subtotal))}</td>

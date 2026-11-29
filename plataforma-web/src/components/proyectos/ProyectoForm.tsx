@@ -202,22 +202,33 @@ export function ProyectoForm({ inmuebles, action, defaultValues = {}, isEditing 
         </div>
       </div>
 
-      <div>
-        <label htmlFor="estado" className="block text-sm font-medium text-slate-700 mb-1">
-          Estado
-        </label>
-        <select
-          id="estado"
-          name="estado"
-          defaultValue={defaultValues.estado || 'solicitado'}
-          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-        >
-          <option value="solicitado">Solicitado</option>
-          <option value="en_proceso">En Proceso</option>
-          <option value="finalizado">Finalizado</option>
-          <option value="cancelado">Cancelado</option>
-        </select>
-      </div>
+      {isEditing ? (
+        <div>
+          <label htmlFor="estado" className="block text-sm font-medium text-slate-700 mb-1">
+            Estado
+          </label>
+          <select
+            id="estado"
+            name="estado"
+            defaultValue={defaultValues.estado || 'solicitado'}
+            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+          >
+            <option value="solicitado">Solicitado</option>
+            <option value="visita_programada">Visita programada</option>
+            <option value="levantamiento_realizado">Levantamiento realizado</option>
+            <option value="cotizacion_emitida">Cotización emitida</option>
+            <option value="cotizacion_aprobada">Cotización aprobada</option>
+            <option value="en_ejecucion">En ejecución</option>
+            <option value="en_proceso">En proceso</option>
+            <option value="finalizado">Finalizado</option>
+            <option value="cancelado">Cancelado</option>
+          </select>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Estado inicial: <strong>Solicitado</strong>. Se actualizará automáticamente al avanzar en el flujo.
+        </div>
+      )}
 
       <div>
         <label htmlFor="descripcion" className="block text-sm font-medium text-slate-700 mb-1">

@@ -160,6 +160,38 @@ export async function eliminarHallazgoDeVisita(visitaId: string, hallazgoId: str
   }
 }
 
+export async function eliminarEvidenciaHallazgo(visitaId: string, hallazgoId: string, fotoId: string) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No autorizado' };
+    if (!(await visitaPermitida(ctx, visitaId))) {
+      return { success: false, error: 'Visita técnica no encontrada o sin permisos' };
+    }
+
+    const foto = await prisma.hallazgo_fotografias.findFirst({
+      where: {
+        id: fotoId,
+        hallazgo_id: hallazgoId,
+        hallazgos: { levantamientos: { visita_id: visitaId } },
+      },
+      select: { id: true, ruta_storage: true },
+    });
+    if (!foto) return { success: false, error: 'La imagen no existe o no pertenece a este hallazgo.' };
+
+    const supabase = await createClient();
+    const { error: storageError } = await supabase.storage
+      .from(BUCKET_EVIDENCIAS)
+      .remove([foto.ruta_storage]);
+    if (storageError) return { success: false, error: 'No se pudo eliminar la imagen del almacenamiento.' };
+
+    await prisma.hallazgo_fotografias.delete({ where: { id: foto.id } });
+    return { success: true };
+  } catch (error) {
+    console.error('Error eliminando evidencia del hallazgo:', error);
+    return { success: false, error: 'No se pudo eliminar la imagen.' };
+  }
+}
+
 export async function reordenarHallazgosDeVisita(visitaId: string, ids: string[]) {
   try {
     const ctx = await obtenerContextoUsuarioActual();
@@ -411,6 +443,14 @@ export async function finalizarLevantamiento(data: GuardarLevantamientoInput) {
     await prisma.visitas_tecnicas.update({
       where: { id: data.visitaId },
       data: { estado: 'completada' },
+    });
+
+    await prisma.proyectos.updateMany({
+      where: {
+        visitas_tecnicas: { some: { id: data.visitaId } },
+        estado: { in: ['solicitado', 'visita_programada', 'en_proceso'] },
+      },
+      data: { estado: 'levantamiento_realizado', updated_at: new Date() },
     });
 
     revalidatePath('/dashboard/levantamientos');

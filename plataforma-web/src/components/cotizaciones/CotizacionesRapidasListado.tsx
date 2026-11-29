@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import type { CategoriaCotizacion } from '@/data/categoriasCotizacion';
 import {
   Zap,
   Plus,
@@ -14,7 +15,7 @@ import {
 
 interface ItemRapido {
   id: string;
-  tipo: 'material' | 'mano_obra' | 'otro';
+  tipo: CategoriaCotizacion;
   descripcion: string;
   cantidad: number;
   precio_unitario: number;

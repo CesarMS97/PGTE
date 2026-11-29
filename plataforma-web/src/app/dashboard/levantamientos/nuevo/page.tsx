@@ -27,6 +27,7 @@ import {
   obtenerHallazgosDeVisita,
   crearHallazgoDeVisita,
   eliminarHallazgoDeVisita,
+  eliminarEvidenciaHallazgo,
   reordenarHallazgosDeVisita,
   subirEvidenciaHallazgo,
   type EvidenciaLevantamiento,
@@ -84,6 +85,7 @@ export default function NuevoLevantamientoPage() {
   const [nuevoHallazgo, setNuevoHallazgo] = useState('');
   const [subiendoEvidencia, setSubiendoEvidencia] = useState(false);
   const [hallazgoSubiendoId, setHallazgoSubiendoId] = useState<string | null>(null);
+  const [eliminandoEvidenciaId, setEliminandoEvidenciaId] = useState<string | null>(null);
   const [errorEvidencia, setErrorEvidencia] = useState('');
   const [errorHallazgo, setErrorHallazgo] = useState('');
   const [guardandoHallazgo, setGuardandoHallazgo] = useState(false);
@@ -171,6 +173,24 @@ export default function NuevoLevantamientoPage() {
       setHallazgoSubiendoId(null);
       input.value = '';
     }
+  };
+
+  const handleEliminarEvidencia = async (hallazgoLocalId: string, foto: EvidenciaLevantamiento) => {
+    const hallazgo = hallazgos.find((item) => item.localId === hallazgoLocalId);
+    if (!visitaId || !hallazgo || eliminandoEvidenciaId) return;
+    if (!window.confirm('¿Quitar esta imagen? El hallazgo se mantendrá y podrás subir otra evidencia.')) return;
+
+    setEliminandoEvidenciaId(foto.id);
+    setErrorEvidencia('');
+    const res = await eliminarEvidenciaHallazgo(visitaId, hallazgo.id, foto.id);
+    if (res.success) {
+      setHallazgos((prev) => prev.map((item) => item.localId === hallazgoLocalId
+        ? { ...item, fotos: item.fotos.filter((itemFoto) => itemFoto.id !== foto.id) }
+        : item));
+    } else {
+      setErrorEvidencia(res.error || 'No se pudo quitar la imagen.');
+    }
+    setEliminandoEvidenciaId(null);
   };
 
   // Autoguardado con Debounce (Llamada al servicio en segundo plano)
@@ -599,7 +619,19 @@ export default function NuevoLevantamientoPage() {
                             <a href={foto.url} target="_blank" rel="noreferrer" aria-label={`Abrir foto ${foto.nombre}`}>
                               <div role="img" aria-label={foto.nombre} className="h-28 w-full bg-cover bg-center" style={{ backgroundImage: `url("${foto.url}")` }} />
                             </a>
-                            <p className="truncate px-2 py-1.5 text-[11px] text-slate-600" title={foto.nombre}>{foto.nombre}</p>
+                            <div className="flex items-center gap-1 px-2 py-1.5">
+                              <p className="min-w-0 flex-1 truncate text-[11px] text-slate-600" title={foto.nombre}>{foto.nombre}</p>
+                              <button
+                                type="button"
+                                onClick={() => handleEliminarEvidencia(item.localId, foto)}
+                                disabled={eliminandoEvidenciaId === foto.id || subiendoEvidencia}
+                                title="Quitar imagen"
+                                aria-label={`Quitar imagen ${foto.nombre}`}
+                                className="rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-30"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </li>
                         ))}
                       </ul>

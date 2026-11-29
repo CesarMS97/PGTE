@@ -4,8 +4,9 @@ import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { obtenerContextoUsuarioActual } from '@/services/auth.service';
 import { filtroClientes } from '@/lib/tenant';
+import { CATEGORIAS_COTIZACION } from '@/data/categoriasCotizacion';
 
-const TIPOS_ITEM = ['material', 'mano_obra', 'otro'];
+const TIPOS_ITEM = CATEGORIAS_COTIZACION.map((categoria) => categoria.valor);
 
 // Los Decimal de Prisma no pueden viajar a componentes cliente: se pasan a número
 function serializarItem(item: {
@@ -281,7 +282,7 @@ export async function agregarItemCotizacion(formData: {
       return { success: false, error: 'Cotización no encontrada o sin permisos.' };
     }
 
-    const tipo = TIPOS_ITEM.includes(formData.tipo) ? formData.tipo : 'otro';
+    const tipo = TIPOS_ITEM.some((tipoPermitido) => tipoPermitido === formData.tipo) ? formData.tipo : 'otro';
 
     const [item] = await prisma.$transaction([
       prisma.cotizacion_items.create({
@@ -338,6 +339,15 @@ export async function finalizarCotizacion(cotizacionId: string) {
     const ctx = await obtenerContextoUsuarioActual();
     if (!ctx) return { success: false, error: 'No hay una sesión activa.' };
 
+    const cotizacion = await prisma.cotizaciones.findFirst({
+      where: {
+        id: cotizacionId,
+        proyectos: { inmuebles: { clientes: filtroClientes(ctx) } },
+      },
+      select: { proyecto_id: true },
+    });
+    if (!cotizacion) return { success: false, error: 'Cotización no encontrada o sin permisos.' };
+
     const { count } = await prisma.cotizaciones.updateMany({
       where: {
         id: cotizacionId,
@@ -349,6 +359,14 @@ export async function finalizarCotizacion(cotizacionId: string) {
     if (count === 0) {
       return { success: false, error: 'Cotización no encontrada o sin permisos.' };
     }
+
+    await prisma.proyectos.updateMany({
+      where: {
+        id: cotizacion.proyecto_id,
+        estado: { in: ['solicitado', 'visita_programada', 'levantamiento_realizado', 'cotizacion_emitida'] },
+      },
+      data: { estado: 'cotizacion_emitida', updated_at: new Date() },
+    });
 
     revalidatePath('/dashboard/cotizaciones');
     revalidatePath('/dashboard');

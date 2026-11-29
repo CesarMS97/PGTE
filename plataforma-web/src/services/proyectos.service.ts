@@ -164,7 +164,7 @@ export async function createProyecto(formData: FormData) {
     const descripcion = formData.get('descripcion') as string;
     const tipo_trabajo = formData.get('tipo_trabajo') as string;
     const prioridad = (formData.get('prioridad') as string) || 'normal';
-    const estado = (formData.get('estado') as string) || 'solicitado';
+    const estado = 'solicitado';
 
     if (!inmueble_id || !titulo) {
       return { success: false, error: 'El inmueble y el título del proyecto son obligatorios.' };
@@ -288,6 +288,57 @@ export async function deleteProyecto(id: string) {
   }
 }
 
+const TRANSICIONES_AUTORIZADAS: Record<string, string> = {
+  cotizacion_emitida: 'cotizacion_aprobada',
+  cotizacion_aprobada: 'en_ejecucion',
+  en_ejecucion: 'finalizado',
+};
+
+export async function avanzarEstadoProyecto(id: string, siguienteEstado: string) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No hay una sesión activa.' };
+
+    const proyecto = await prisma.proyectos.findFirst({
+      where: { id, inmuebles: { clientes: filtroClientes(ctx) } },
+      select: { id: true, estado: true, fecha_inicio: true },
+    });
+    if (!proyecto) return { success: false, error: 'Proyecto no encontrado o sin permisos.' };
+    if (TRANSICIONES_AUTORIZADAS[proyecto.estado] !== siguienteEstado) {
+      return { success: false, error: 'Este cambio de estado no corresponde al avance actual del proyecto.' };
+    }
+
+    if (siguienteEstado === 'cotizacion_aprobada') {
+      const cotizacionEmitida = await prisma.cotizaciones.findFirst({
+        where: { proyecto_id: id, estado: 'generada' },
+        select: { id: true },
+      });
+      if (!cotizacionEmitida) return { success: false, error: 'Debes emitir una cotización antes de aprobarla.' };
+    }
+
+    await prisma.proyectos.update({
+      where: { id },
+      data: {
+        estado: siguienteEstado,
+        fecha_inicio: siguienteEstado === 'en_ejecucion' ? proyecto.fecha_inicio ?? new Date() : undefined,
+        fecha_termino: siguienteEstado === 'finalizado' ? new Date() : undefined,
+        updated_at: new Date(),
+      },
+    });
+
+    revalidatePath('/dashboard/proyectos');
+    revalidatePath(`/dashboard/proyectos/${id}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+  } catch (error) {
+    console.error('Error avanzando estado del proyecto:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'No se pudo actualizar el estado del proyecto.',
+    };
+  }
+}
+
 export async function createVisitaTecnica(formData: FormData) {
   try {
     const ctx = await obtenerContextoUsuarioActual();
@@ -322,6 +373,14 @@ export async function createVisitaTecnica(formData: FormData) {
         observaciones: observaciones || null,
         estado,
       },
+    });
+
+    await prisma.proyectos.updateMany({
+      where: {
+        id: proyecto_id,
+        estado: { in: ['solicitado', 'visita_programada'] },
+      },
+      data: { estado: 'visita_programada', updated_at: new Date() },
     });
 
     revalidatePath(`/dashboard/proyectos/${proyecto_id}`);
