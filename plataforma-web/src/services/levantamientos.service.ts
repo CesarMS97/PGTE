@@ -1,9 +1,242 @@
 'use server';
 
+import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { obtenerContextoUsuarioActual } from '@/services/auth.service';
 import { filtroClientes, type ContextoTenant } from '@/lib/tenant';
+import { createClient } from '@/lib/supabase/server';
+
+const BUCKET_EVIDENCIAS = 'levantamientos';
+const MAX_EVIDENCIA_BYTES = 5 * 1024 * 1024;
+const TIPOS_EVIDENCIA = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+export interface EvidenciaLevantamiento {
+  id: string;
+  nombre: string;
+  url: string;
+  createdAt: string;
+}
+
+export interface HallazgoConEvidencias {
+  id: string;
+  texto: string;
+  orden: number;
+  fotos: EvidenciaLevantamiento[];
+}
+
+function parsearHallazgosGuardados(raw?: string | null): string[] {
+  if (!raw?.trim()) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (Array.isArray(value)) {
+      return value.map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object' && 'texto' in item) return String(item.texto).trim();
+        return '';
+      }).filter(Boolean);
+    }
+  } catch {
+    // Conserva compatibilidad con observaciones antiguas en texto plano.
+  }
+  return raw.split('\n').map((line) => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
+}
+
+async function sincronizarObservaciones(tx: Prisma.TransactionClient, levantamientoId: string) {
+  const filas = await tx.hallazgos.findMany({
+    where: { levantamiento_id: levantamientoId },
+    orderBy: [{ orden: 'asc' }, { created_at: 'asc' }],
+    select: { descripcion: true },
+  });
+  await tx.levantamientos.update({
+    where: { id: levantamientoId },
+    data: { observaciones: filas.length ? JSON.stringify(filas.map((row) => row.descripcion)) : null, updated_at: new Date() },
+  });
+}
+
+export async function obtenerHallazgosDeVisita(visitaId: string) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No autorizado', data: [] as HallazgoConEvidencias[] };
+    if (!(await visitaPermitida(ctx, visitaId))) {
+      return { success: false, error: 'Visita técnica no encontrada o sin permisos', data: [] as HallazgoConEvidencias[] };
+    }
+    const lev = await prisma.levantamientos.findUnique({ where: { visita_id: visitaId }, select: { id: true, observaciones: true } });
+    if (!lev) return { success: true, data: [] as HallazgoConEvidencias[] };
+
+    // Migración de compatibilidad: conserva las observaciones antiguas y crea filas una sola vez.
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM public.levantamientos WHERE id = ${lev.id}::uuid FOR UPDATE`;
+      const actuales = await tx.hallazgos.findMany({
+        where: { levantamiento_id: lev.id },
+        orderBy: [{ orden: 'asc' }, { created_at: 'asc' }],
+        select: { descripcion: true, orden: true },
+      });
+      const pendientes = parsearHallazgosGuardados(lev.observaciones);
+      const usados = new Map<string, number>();
+      for (const row of actuales) usados.set(row.descripcion, (usados.get(row.descripcion) ?? 0) + 1);
+      let orden = actuales.reduce((max, row) => Math.max(max, row.orden + 1), 0);
+      const porCrear: Array<{ levantamiento_id: string; titulo: string; descripcion: string; orden: number }> = [];
+      for (const texto of pendientes) {
+        const cantidad = usados.get(texto) ?? 0;
+        if (cantidad > 0) {
+          usados.set(texto, cantidad - 1);
+          continue;
+        }
+        porCrear.push({ levantamiento_id: lev.id, titulo: texto.slice(0, 200), descripcion: texto, orden: orden++ });
+      }
+      if (porCrear.length) await tx.hallazgos.createMany({ data: porCrear });
+      await sincronizarObservaciones(tx, lev.id);
+    });
+
+    const registros = await prisma.hallazgos.findMany({
+      where: { levantamiento_id: lev.id },
+      orderBy: [{ orden: 'asc' }, { created_at: 'asc' }],
+      select: { id: true, descripcion: true, orden: true, fotografias: { orderBy: { created_at: 'asc' }, select: { id: true, nombre_archivo: true, ruta_storage: true, created_at: true } } },
+    });
+    const supabase = await createClient();
+    const data = await Promise.all(registros.map(async (hallazgo) => {
+      const fotos = await Promise.all(hallazgo.fotografias.map(async (foto) => {
+        const { data: signed, error } = await supabase.storage.from(BUCKET_EVIDENCIAS).createSignedUrl(foto.ruta_storage, 60 * 60);
+        if (error) throw error;
+        return { id: foto.id, nombre: foto.nombre_archivo, url: signed.signedUrl, createdAt: foto.created_at.toISOString() };
+      }));
+      return { id: hallazgo.id, texto: hallazgo.descripcion, orden: hallazgo.orden, fotos };
+    }));
+    return { success: true, data };
+  } catch (error) {
+    console.error('Error cargando hallazgos:', error);
+    return { success: false, error: 'Error al cargar los hallazgos.', data: [] as HallazgoConEvidencias[] };
+  }
+}
+
+export async function crearHallazgoDeVisita(visitaId: string, texto: string) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No autorizado' };
+    if (!(await visitaPermitida(ctx, visitaId))) return { success: false, error: 'Visita técnica no encontrada o sin permisos' };
+    const descripcion = texto.trim();
+    if (!descripcion) return { success: false, error: 'Escribe el hallazgo antes de agregarlo.' };
+    const lev = await prisma.levantamientos.upsert({ where: { visita_id: visitaId }, update: {}, create: { visita_id: visitaId }, select: { id: true } });
+    const resultado = await prisma.$transaction(async (tx) => {
+      const ultimo = await tx.hallazgos.findFirst({ where: { levantamiento_id: lev.id }, orderBy: { orden: 'desc' }, select: { orden: true } });
+      const orden = (ultimo?.orden ?? -1) + 1;
+      const row = await tx.hallazgos.create({ data: { levantamiento_id: lev.id, titulo: descripcion.slice(0, 200), descripcion, orden }, select: { id: true } });
+      await sincronizarObservaciones(tx, lev.id);
+      return row;
+    });
+    const hallazgo = await prisma.hallazgos.findUnique({ where: { id: resultado.id }, select: { orden: true } });
+    return { success: true, data: { id: resultado.id, texto: descripcion, orden: hallazgo?.orden ?? 0, fotos: [] as EvidenciaLevantamiento[] } };
+  } catch (error) {
+    console.error('Error creando hallazgo:', error);
+    return { success: false, error: 'No se pudo guardar el hallazgo.' };
+  }
+}
+
+export async function eliminarHallazgoDeVisita(visitaId: string, hallazgoId: string) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No autorizado' };
+    if (!(await visitaPermitida(ctx, visitaId))) return { success: false, error: 'Visita técnica no encontrada o sin permisos' };
+    const hallazgo = await prisma.hallazgos.findFirst({
+      where: { id: hallazgoId, levantamientos: { visita_id: visitaId } },
+      select: { id: true, fotografias: { select: { id: true, ruta_storage: true } }, levantamiento_id: true },
+    });
+    if (!hallazgo) return { success: false, error: 'Hallazgo no encontrado.' };
+    if (hallazgo.fotografias.length) {
+      const supabase = await createClient();
+      const { error } = await supabase.storage.from(BUCKET_EVIDENCIAS).remove(hallazgo.fotografias.map((foto) => foto.ruta_storage));
+      if (error) return { success: false, error: 'No se pudieron eliminar las fotos del almacenamiento.' };
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.hallazgos.delete({ where: { id: hallazgo.id } });
+      await sincronizarObservaciones(tx, hallazgo.levantamiento_id);
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('Error eliminando hallazgo:', error);
+    return { success: false, error: 'No se pudo eliminar el hallazgo y sus fotos.' };
+  }
+}
+
+export async function reordenarHallazgosDeVisita(visitaId: string, ids: string[]) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No autorizado' };
+    if (!(await visitaPermitida(ctx, visitaId))) return { success: false, error: 'Visita técnica no encontrada o sin permisos' };
+    const lev = await prisma.levantamientos.findUnique({ where: { visita_id: visitaId }, select: { id: true } });
+    if (!lev) return { success: false, error: 'Levantamiento no encontrado.' };
+    const existentes = await prisma.hallazgos.findMany({ where: { levantamiento_id: lev.id }, select: { id: true } });
+    if (ids.length !== existentes.length || new Set(ids).size !== ids.length || ids.some((id) => !existentes.some((row) => row.id === id))) {
+      return { success: false, error: 'El orden de hallazgos no coincide con la visita.' };
+    }
+    await prisma.$transaction(async (tx) => {
+      for (const [orden, id] of ids.entries()) await tx.hallazgos.update({ where: { id }, data: { orden } });
+      await sincronizarObservaciones(tx, lev.id);
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('Error reordenando hallazgos:', error);
+    return { success: false, error: 'No se pudo guardar el orden de hallazgos.' };
+  }
+}
+
+export async function subirEvidenciaHallazgo(visitaId: string, hallazgoId: string | null, texto: string, formData: FormData) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No autorizado' };
+    if (!(await visitaPermitida(ctx, visitaId))) {
+      return { success: false, error: 'Visita técnica no encontrada o sin permisos' };
+    }
+    const file = formData.get('archivo');
+    if (!(file instanceof File) || file.size === 0) return { success: false, error: 'Selecciona una imagen para subir.' };
+    if (!TIPOS_EVIDENCIA.has(file.type) || file.size > MAX_EVIDENCIA_BYTES) {
+      return { success: false, error: 'Usa una imagen JPG, PNG o WebP de hasta 5 MB.' };
+    }
+    const lev = await prisma.levantamientos.upsert({ where: { visita_id: visitaId }, update: {}, create: { visita_id: visitaId }, select: { id: true } });
+    const textoLimpio = texto.trim();
+    if (!hallazgoId && !textoLimpio) return { success: false, error: 'El hallazgo no tiene descripción.' };
+    const hallazgo = hallazgoId
+      ? await prisma.hallazgos.findFirst({ where: { id: hallazgoId, levantamiento_id: lev.id }, select: { id: true } })
+      : await prisma.hallazgos.findFirst({ where: { levantamiento_id: lev.id, descripcion: textoLimpio }, select: { id: true } });
+    if (hallazgoId && !hallazgo) return { success: false, error: 'El hallazgo ya no existe en esta visita.' };
+    const esHallazgoNuevo = !hallazgo;
+    const hallazgoRealId = hallazgo?.id ?? randomUUID();
+    const supabase = await createClient();
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData.user) return { success: false, error: 'Sesión no válida' };
+    const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
+    const ruta = `${authData.user.id}/${visitaId}/${hallazgoRealId}/${randomUUID()}.${extension}`;
+    const { error: uploadError } = await supabase.storage.from(BUCKET_EVIDENCIAS).upload(ruta, file, { contentType: file.type, upsert: false });
+    if (uploadError) {
+      console.error('Error subiendo evidencia a Storage:', uploadError);
+      return { success: false, error: 'No se pudo subir la imagen. Revisa los permisos del bucket.' };
+    }
+    try {
+      const { data: signed, error } = await supabase.storage.from(BUCKET_EVIDENCIAS).createSignedUrl(ruta, 60 * 60);
+      if (error) throw error;
+      const foto = await prisma.$transaction(async (tx) => {
+        if (esHallazgoNuevo) {
+          await tx.hallazgos.create({
+            data: { id: hallazgoRealId, levantamiento_id: lev.id, titulo: textoLimpio.slice(0, 200), descripcion: textoLimpio },
+          });
+        }
+        return tx.hallazgo_fotografias.create({
+          data: { hallazgo_id: hallazgoRealId, nombre_archivo: file.name.slice(0, 255), ruta_storage: ruta, tipo_mime: file.type, tamano_bytes: file.size },
+          select: { id: true, nombre_archivo: true, created_at: true },
+        });
+      });
+      return { success: true, hallazgoId: hallazgoRealId, data: { id: foto.id, nombre: foto.nombre_archivo, url: signed.signedUrl, createdAt: foto.created_at.toISOString() } };
+    } catch (error) {
+      await supabase.storage.from(BUCKET_EVIDENCIAS).remove([ruta]);
+      throw error;
+    }
+  } catch (error) {
+    console.error('Error guardando evidencia del hallazgo:', error);
+    return { success: false, error: 'Error al guardar la evidencia fotográfica.' };
+  }
+}
 
 export interface GuardarLevantamientoInput {
   visitaId: string;

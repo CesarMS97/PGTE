@@ -363,7 +363,7 @@ export async function createLevantamiento(formData: FormData) {
       return { success: false, error: 'Visita técnica no encontrada o sin permisos.' };
     }
 
-    await prisma.levantamientos.create({
+    const nuevoLevantamiento = await prisma.levantamientos.create({
       data: {
         visita_id,
         tipo_instalacion: tipo_instalacion || null,
@@ -374,10 +374,13 @@ export async function createLevantamiento(formData: FormData) {
         resistencia_tierra_ohm: resistencia_tierra_ohm ? parseFloat(resistencia_tierra_ohm) : null,
         observaciones: observaciones || null,
       },
+      select: {
+        id: true,
+      },
     });
 
     revalidatePath(`/dashboard/proyectos/${proyecto_id}`);
-    return { success: true };
+    return { success: true, id: nuevoLevantamiento.id };
   } catch (error: any) {
     console.error('Error al crear levantamiento:', error);
     return { success: false, error: error.message || 'No se pudo guardar el levantamiento.' };
