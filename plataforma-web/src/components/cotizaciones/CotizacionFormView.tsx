@@ -2,9 +2,10 @@
 
 import { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { agregarItemCotizacion, eliminarItemCotizacion, finalizarCotizacion } from '@/services/cotizaciones.service';
-import { Plus, Trash2, CheckCircle2, Loader2, Download, MessageSquare, ClipboardCheck, ShieldAlert, ChevronDown, ChevronUp, User, Building2, MapPin, Zap, ArrowUp, ArrowDown } from 'lucide-react';
+import { agregarItemCotizacion, actualizarItemCotizacion, duplicarCotizacion, eliminarItemCotizacion, finalizarCotizacion } from '@/services/cotizaciones.service';
+import { Plus, Trash2, CheckCircle2, Loader2, Download, MessageSquare, ClipboardCheck, ShieldAlert, ChevronDown, ChevronUp, User, Building2, MapPin, ArrowUp, ArrowDown, Pencil, Copy, X } from 'lucide-react';
 import { materialesElectricos } from "@/data/materialesElectricos";
+import { CATEGORIAS_COTIZACION, etiquetaCategoriaCotizacion, subcategoriasDeCotizacion, type CategoriaCotizacion } from '@/data/categoriasCotizacion';
 
 interface CotizacionFormViewProps {
   proyectoId: string;
@@ -12,6 +13,17 @@ interface CotizacionFormViewProps {
   levantamiento?: any;
   clienteInfo?: { nombre: string; telefono?: string | null };
   inmuebleInfo?: { direccion: string; comuna: string; referencia?: string | null };
+}
+
+interface CotizacionItem {
+  id: string;
+  tipo: string;
+  subcategoria?: string | null;
+  descripcion: string;
+  cantidad: number;
+  unidad?: string | null;
+  precio_unitario: number;
+  subtotal: number;
 }
 
 function parsearHallazgosParaVista(raw?: string | null): string[] {
@@ -40,12 +52,14 @@ export function CotizacionFormView({
   inmuebleInfo 
 }: CotizacionFormViewProps) {
   const router = useRouter();
-  const [cotizacion, setCotizacion] = useState(initialCotizacion);
-  const [items, setItems] = useState<any[]>(initialCotizacion?.cotizacion_items || []);
+  const [cotizacion] = useState(initialCotizacion);
+  const [items, setItems] = useState<CotizacionItem[]>(initialCotizacion?.cotizacion_items || []);
 
   const [tipo, setTipo] = useState('material');
+  const [subcategoria, setSubcategoria] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [cantidadStr, setCantidadStr] = useState('1');
+  const [unidad, setUnidad] = useState('global');
   const [precioStr, setPrecioStr] = useState('');
   const [familiaMaterial, setFamiliaMaterial] = useState('Canalizaciones');
   const [materialSeleccionado, setMaterialSeleccionado] = useState('Conduit PVC 16 mm');
@@ -65,6 +79,19 @@ export function CotizacionFormView({
   const [finalizing, setFinalizing] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [mostrarLevantamiento, setMostrarLevantamiento] = useState(true);
+  const [itemEditando, setItemEditando] = useState<CotizacionItem | null>(null);
+  const [editTipo, setEditTipo] = useState<CategoriaCotizacion>('material');
+  const [editSubcategoria, setEditSubcategoria] = useState('');
+  const [editDescripcion, setEditDescripcion] = useState('');
+  const [editCantidad, setEditCantidad] = useState('1');
+  const [editUnidad, setEditUnidad] = useState('global');
+  const [editPrecio, setEditPrecio] = useState('');
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
+  const [duplicando, setDuplicando] = useState(false);
+
+  const esBorrador = cotizacion.estado === 'borrador';
+  const subcategoriasActuales = tipo === 'material' ? Object.keys(materialesElectricos) : subcategoriasDeCotizacion(tipo);
+  const subcategoriasEdicion = editTipo === 'material' ? Object.keys(materialesElectricos) : subcategoriasDeCotizacion(editTipo);
 
   // Estado local para los hallazgos permitiendo reordenamiento táctil con botones
   const rawHallazgos = parsearHallazgosParaVista(levantamiento?.observaciones);
@@ -121,8 +148,10 @@ export function CotizacionFormView({
         cotizacionId: cotizacion.id,
         proyectoId,
         tipo,
+        subcategoria: tipo === 'material' ? familiaMaterial : subcategoria,
         descripcion: descripcionFinal.trim(),
         cantidad: cantNum,
+        unidad,
         precioUnitario: precioNum,
       });
 
@@ -133,6 +162,7 @@ export function CotizacionFormView({
         setAgregarDescripcion(false);
         setDescripcionAdicional('');
         setCantidadStr('1');
+        setUnidad('global');
         setPrecioStr('');
       } else {
         alert('Error al agregar el ítem: ' + res.error);
@@ -142,6 +172,57 @@ export function CotizacionFormView({
       alert('No fue posible agregar el ítem al presupuesto.');
     } finally {
       setAdding(false);
+    }
+  };
+
+  const abrirEdicion = (item: CotizacionItem) => {
+    setItemEditando(item);
+    setEditTipo(item.tipo as CategoriaCotizacion);
+    setEditSubcategoria(item.subcategoria || '');
+    setEditDescripcion(item.descripcion);
+    setEditCantidad(String(item.cantidad));
+    setEditUnidad(item.unidad || 'global');
+    setEditPrecio(String(item.precio_unitario));
+  };
+
+  const handleGuardarEdicion = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!itemEditando || guardandoEdicion) return;
+    const cantidad = Number(editCantidad);
+    const precio = Number(editPrecio);
+    if (!editDescripcion.trim() || !Number.isFinite(cantidad) || cantidad <= 0 || !Number.isFinite(precio) || precio < 0) {
+      alert('Completa descripción, cantidad y precio con valores válidos.');
+      return;
+    }
+    setGuardandoEdicion(true);
+    const res = await actualizarItemCotizacion({
+      itemId: itemEditando.id,
+      cotizacionId: cotizacion.id,
+      tipo: editTipo,
+      subcategoria: editSubcategoria,
+      descripcion: editDescripcion.trim(),
+      cantidad,
+      unidad: editUnidad,
+      precioUnitario: precio,
+    });
+    if (res.success && res.item) {
+      setItems((prev) => prev.map((item) => item.id === res.item.id ? res.item : item));
+      setItemEditando(null);
+    } else {
+      alert(res.error || 'No se pudo actualizar el ítem.');
+    }
+    setGuardandoEdicion(false);
+  };
+
+  const handleDuplicar = async () => {
+    if (duplicando) return;
+    setDuplicando(true);
+    const res = await duplicarCotizacion(cotizacion.id);
+    if (res.success) {
+      router.refresh();
+    } else {
+      alert(res.error || 'No se pudo crear una nueva versión.');
+      setDuplicando(false);
     }
   };
 
@@ -355,6 +436,7 @@ export function CotizacionFormView({
       )}
 
       {/* Formulario para añadir ítems */}
+      {esBorrador ? (
       <form onSubmit={handleAddItem} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
         <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
           <Plus className="w-4 h-4 text-blue-600" /> Añadir Ítem al Presupuesto (Uso Técnico Interno)
@@ -365,14 +447,24 @@ export function CotizacionFormView({
             <label className="block text-slate-600 font-semibold mb-1">Categoría</label>
             <select
               value={tipo}
-              onChange={(e) => { setTipo(e.target.value); setDescripcion(''); setMaterialManual(false); }}
+              onChange={(e) => { setTipo(e.target.value); setSubcategoria(''); setDescripcion(''); setMaterialManual(false); }}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-medium text-slate-800 focus:bg-white transition-colors"
             >
-              <option value="material">Material / Insumo</option>
-              <option value="mano_obra">Mano de Obra</option>
-              <option value="otro">Otro Costo</option>
+              {CATEGORIAS_COTIZACION.map((categoria) => (
+                <option key={categoria.valor} value={categoria.valor}>{categoria.etiqueta}</option>
+              ))}
             </select>
           </div>
+
+          {tipo !== 'material' && subcategoriasActuales.length > 0 && (
+            <div>
+              <label className="block text-slate-600 font-semibold mb-1">Subcategoría <span className="font-normal text-slate-400">(opcional)</span></label>
+              <select value={subcategoria} onChange={(e) => setSubcategoria(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-medium text-slate-800 focus:bg-white transition-colors">
+                <option value="">Sin subcategoría</option>
+                {subcategoriasActuales.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </div>
+          )}
 
           <div className="md:col-span-2 space-y-3">
             {tipo === 'material' ? (
@@ -514,6 +606,13 @@ export function CotizacionFormView({
             />
           </div>
 
+          <div>
+            <label className="block text-slate-600 font-semibold mb-1">Unidad</label>
+            <select value={unidad} onChange={(e) => setUnidad(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-medium text-slate-800 focus:bg-white transition-colors">
+              <option value="global">Global</option><option value="unidad">Unidad</option><option value="m">Metro</option><option value="m²">m²</option><option value="hora">Hora</option><option value="día">Día</option><option value="viaje">Viaje</option>
+            </select>
+          </div>
+
           <div className="md:col-span-2 flex items-end">
             <button
               type="submit"
@@ -533,6 +632,51 @@ export function CotizacionFormView({
           </div>
         </div>
       </form>
+      ) : (
+        <div className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-5 text-sm text-blue-900 sm:flex-row sm:items-center sm:justify-between">
+          <div><strong>Cotización emitida protegida.</strong><p className="mt-1 text-xs text-blue-700">Puedes revisar y descargar esta versión; para modificarla, crea una nueva versión en borrador.</p></div>
+          <button type="button" onClick={handleDuplicar} disabled={duplicando} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">
+            {duplicando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />} {duplicando ? 'Duplicando...' : 'Duplicar como nueva versión'}
+          </button>
+        </div>
+      )}
+
+      {itemEditando && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
+          <form onSubmit={handleGuardarEdicion} className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div><h3 className="text-lg font-bold text-slate-900">Editar ítem</h3><p className="mt-1 text-xs text-slate-500">Los totales se actualizarán al guardar.</p></div>
+              <button type="button" onClick={() => setItemEditando(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Cerrar edición"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+              <label className="font-medium text-slate-700">Categoría
+                <select value={editTipo} onChange={(e) => { setEditTipo(e.target.value as CategoriaCotizacion); setEditSubcategoria(''); }} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-800">
+                  {CATEGORIAS_COTIZACION.map((categoria) => <option key={categoria.valor} value={categoria.valor}>{categoria.etiqueta}</option>)}
+                </select>
+              </label>
+              <label className="font-medium text-slate-700">Subcategoría <span className="font-normal text-slate-400">(opcional)</span>
+                <select value={editSubcategoria} onChange={(e) => setEditSubcategoria(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-800">
+                  <option value="">Sin subcategoría</option>
+                  {subcategoriasEdicion.map((subcategoria) => <option key={subcategoria} value={subcategoria}>{subcategoria}</option>)}
+                </select>
+              </label>
+              <label className="font-medium text-slate-700 sm:col-span-2">Descripción
+                <input value={editDescripcion} onChange={(e) => setEditDescripcion(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-800" />
+              </label>
+              <label className="font-medium text-slate-700">Cantidad
+                <input value={editCantidad} onChange={(e) => setEditCantidad(e.target.value)} inputMode="decimal" required className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-800" />
+              </label>
+              <label className="font-medium text-slate-700">Unidad
+                <select value={editUnidad} onChange={(e) => setEditUnidad(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-800"><option value="global">Global</option><option value="unidad">Unidad</option><option value="m">Metro</option><option value="m²">m²</option><option value="hora">Hora</option><option value="día">Día</option><option value="viaje">Viaje</option></select>
+              </label>
+              <label className="font-medium text-slate-700 sm:col-span-2">Precio unitario ($ CLP)
+                <input value={editPrecio} onChange={(e) => setEditPrecio(e.target.value)} inputMode="numeric" required className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-800" />
+              </label>
+            </div>
+            <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => setItemEditando(null)} className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancelar</button><button type="submit" disabled={guardandoEdicion} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">{guardandoEdicion ? 'Guardando...' : 'Guardar cambios'}</button></div>
+          </form>
+        </div>
+      )}
 
       {/* Contenedor principal de ítems y totales */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-6 space-y-6">
@@ -570,26 +714,23 @@ export function CotizacionFormView({
                   <th className="p-3 text-center">Cant.</th>
                   <th className="p-3 text-right">P. Unitario</th>
                   <th className="p-3 text-right">Subtotal</th>
-                  <th className="p-3 text-center">Acción</th>
+                  <th className="p-3 text-center">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {items.length > 0 ? (
                   items.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="p-3 font-bold uppercase text-slate-500 text-[10px]">{item.tipo}</td>
-                      <td className="p-3 font-bold text-slate-900">{item.descripcion}</td>
+                      <td className="p-3 font-bold uppercase text-slate-500 text-[10px]">{etiquetaCategoriaCotizacion(item.tipo)}{item.subcategoria && <span className="mt-1 block normal-case font-medium text-slate-400">{item.subcategoria}</span>}</td>
+                      <td className="p-3 font-bold text-slate-900">{item.descripcion}<span className="ml-1 text-[10px] font-medium text-slate-400">{item.unidad || 'global'}</span></td>
                       <td className="p-3 text-center font-semibold text-slate-700">{item.cantidad}</td>
                       <td className="p-3 text-right text-slate-600">${formatearCLP(Number(item.precio_unitario))}</td>
                       <td className="p-3 text-right font-extrabold text-slate-900">${formatearCLP(Number(item.subtotal))}</td>
                       <td className="p-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteItem(item.id)}
-                          className="text-red-500 hover:text-red-700 p-1 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {esBorrador ? <div className="flex justify-center gap-1">
+                          <button type="button" onClick={() => abrirEdicion(item)} title="Editar ítem" className="rounded-lg p-1 text-blue-600 transition-colors hover:bg-blue-50 hover:text-blue-800"><Pencil className="w-4 h-4" /></button>
+                          <button type="button" onClick={() => handleDeleteItem(item.id)} title="Eliminar ítem" className="rounded-lg p-1 text-red-500 transition-colors hover:bg-red-50 hover:text-red-700"><Trash2 className="w-4 h-4" /></button>
+                        </div> : <span className="text-[10px] font-medium text-slate-400">Emitida</span>}
                       </td>
                     </tr>
                   ))
@@ -669,7 +810,7 @@ export function CotizacionFormView({
                 {items.map((item, idx) => (
                   <tr key={idx} style={{ background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1' }}>{item.descripcion}</td>
-                    <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'center', textTransform: 'uppercase' }}>{item.tipo}</td>
+                    <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'center', textTransform: 'uppercase' }}>{etiquetaCategoriaCotizacion(item.tipo)}</td>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'center' }}>{item.cantidad}</td>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'right' }}>${formatearCLP(Number(item.precio_unitario))}</td>
                     <td style={{ padding: '7px 8px', border: '1px solid #cbd5e1', textAlign: 'right', fontWeight: 'bold' }}>${formatearCLP(Number(item.subtotal))}</td>
@@ -735,7 +876,7 @@ export function CotizacionFormView({
         {/* Acciones de Cierre */}
         <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-4">
           <p className="text-xs text-slate-500">
-            Al finalizar, el presupuesto se registrará en el sistema.
+            {esBorrador ? 'Al finalizar, el presupuesto se registrará en el sistema.' : 'Esta versión está emitida y se mantiene como respaldo del documento enviado.'}
           </p>
 
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -747,7 +888,7 @@ export function CotizacionFormView({
               <MessageSquare className="w-4 h-4" /> Enviar por WhatsApp
             </button>
 
-            <button
+            {esBorrador && <button
               type="button"
               onClick={handleFinalizar}
               disabled={finalizing || items.length === 0}
@@ -755,7 +896,7 @@ export function CotizacionFormView({
             >
               {finalizing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
               Finalizar Cotización
-            </button>
+            </button>}
           </div>
         </div>
 

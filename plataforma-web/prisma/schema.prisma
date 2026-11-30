@@ -644,6 +644,7 @@ model cotizacion_items {
   id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   cotizacion_id   String       @db.Uuid
   tipo            String       @db.VarChar(30)
+  subcategoria    String?      @db.VarChar(100)
   descripcion     String       @db.VarChar(250)
   cantidad        Decimal      @default(1) @db.Decimal(12, 3)
   unidad          String?      @db.VarChar(30)
@@ -716,13 +717,29 @@ model hallazgos {
   ubicacion             String?        @db.VarChar(150)
   requiere_intervencion Boolean        @default(false)
   estado                String         @default("pendiente") @db.VarChar(30)
+  orden                 Int            @default(0)
   created_at            DateTime       @default(now()) @db.Timestamptz(6)
   updated_at            DateTime       @default(now()) @db.Timestamptz(6)
   levantamientos        levantamientos @relation(fields: [levantamiento_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   soluciones            soluciones[]
+  fotografias            hallazgo_fotografias[]
 
   @@index([estado])
   @@index([levantamiento_id])
+  @@schema("public")
+}
+
+model hallazgo_fotografias {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hallazgo_id    String    @db.Uuid
+  nombre_archivo String    @db.VarChar(255)
+  ruta_storage   String    @unique @db.VarChar(500)
+  tipo_mime      String    @db.VarChar(100)
+  tamano_bytes   Int
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  hallazgos      hallazgos @relation(fields: [hallazgo_id], references: [id], onDelete: Cascade)
+
+  @@index([hallazgo_id])
   @@schema("public")
 }
 
@@ -768,6 +785,7 @@ model levantamientos {
   hallazgos              hallazgos[]
   visitas_tecnicas       visitas_tecnicas @relation(fields: [visita_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   tableros               tableros[]
+  fotografias            levantamiento_fotografias[]
 
   @@schema("public")
 }
@@ -886,6 +904,21 @@ model visitas_tecnicas {
   @@index([fecha_programada])
   @@index([proyecto_id])
   @@index([tecnico_id])
+  @@schema("public")
+}
+
+model levantamiento_fotografias {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  levantamiento_id String        @db.Uuid
+  nombre_archivo  String         @db.VarChar(255)
+  ruta_storage    String         @db.VarChar(500)
+  tipo_mime       String         @db.VarChar(100)
+  tamano_bytes    Int
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+
+  levantamientos  levantamientos @relation(fields: [levantamiento_id], references: [id], onDelete: Cascade)
+
+  @@index([levantamiento_id])
   @@schema("public")
 }
 

@@ -1,8 +1,39 @@
 'use client';
 
+import { useState } from 'react';
 import { createInmueble, updateInmueble } from '@/services/inmuebles.service';
 import type { Prisma } from "@prisma/client";
 import Link from 'next/link';
+import { obtenerRegionDeComuna, REGIONES_Y_COMUNAS_DE_CHILE } from '@/data/ubicacionesChile';
+
+const MATERIALES_DE_CONSTRUCCION = [
+  'Hormigón armado',
+  'Albañilería',
+  'Madera',
+  'Acero',
+  'Metalcon',
+  'Adobe',
+  'Panel prefabricado',
+  'Material mixto',
+  'Otro',
+];
+
+const TIPOS_DE_USO = [
+  'Residencial',
+  'Comercial',
+  'Oficina',
+  'Industrial',
+  'Bodega',
+  'Educacional',
+  'Salud',
+  'Hotelero',
+  'Gastronómico',
+  'Público',
+  'Deportivo',
+  'Religioso',
+  'Agrícola',
+  'Otro',
+];
 
 interface ClienteOption {
   id: string;
@@ -33,6 +64,9 @@ interface InmuebleFormProps {
 export function InmuebleForm({ clientes, inmueble }: InmuebleFormProps) {
   const isEditing = !!inmueble;
   const handleSubmit = isEditing ? updateInmueble.bind(null, inmueble.id) : createInmueble;
+  const [region, setRegion] = useState(() => inmueble?.region || obtenerRegionDeComuna(inmueble?.comuna));
+  const [comuna, setComuna] = useState(() => inmueble?.comuna || '');
+  const comunas = REGIONES_Y_COMUNAS_DE_CHILE.find((item) => item.region === region)?.comunas ?? [];
 
   return (
     <form action={handleSubmit} className="space-y-6 max-w-3xl bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm">
@@ -84,10 +118,12 @@ export function InmuebleForm({ clientes, inmueble }: InmuebleFormProps) {
             defaultValue={inmueble?.tipo_uso || 'Residencial'}
             className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
           >
-            <option value="Residencial">Residencial</option>
-            <option value="Comercial">Comercial</option>
-            <option value="Industrial">Industrial</option>
-            <option value="Oficina">Oficina</option>
+            {inmueble?.tipo_uso && !TIPOS_DE_USO.includes(inmueble.tipo_uso) && (
+              <option value={inmueble.tipo_uso}>{inmueble.tipo_uso}</option>
+            )}
+            {TIPOS_DE_USO.map((tipo) => (
+              <option key={tipo} value={tipo}>{tipo}</option>
+            ))}
           </select>
         </div>
 
@@ -112,15 +148,19 @@ export function InmuebleForm({ clientes, inmueble }: InmuebleFormProps) {
           <label htmlFor="comuna" className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
             Comuna <span className="text-red-500">*</span>
           </label>
-          <input
-            type="text"
+          <select
             id="comuna"
             name="comuna"
             required
-            defaultValue={inmueble?.comuna || ''}
-            placeholder="Ej: Santiago"
-            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
+            value={comuna}
+            onChange={(event) => setComuna(event.target.value)}
+            disabled={!region}
+            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white disabled:cursor-not-allowed disabled:bg-slate-100"
+          >
+            <option value="" disabled>{region ? '-- Seleccione una comuna --' : '-- Primero seleccione una región --'}</option>
+            {comuna && !(comunas as readonly string[]).includes(comuna) && <option value={comuna}>{comuna}</option>}
+            {comunas.map((comuna) => <option key={comuna} value={comuna}>{comuna}</option>)}
+          </select>
         </div>
 
         {/* Región */}
@@ -128,14 +168,20 @@ export function InmuebleForm({ clientes, inmueble }: InmuebleFormProps) {
           <label htmlFor="region" className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
             Región
           </label>
-          <input
-            type="text"
+          <select
             id="region"
             name="region"
-            defaultValue={inmueble?.region || ''}
-            placeholder="Ej: Metropolitana"
-            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
+            value={region}
+            onChange={(event) => {
+              setRegion(event.target.value);
+              setComuna('');
+            }}
+            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+          >
+            <option value="">-- Seleccione una región --</option>
+            {inmueble?.region && !REGIONES_Y_COMUNAS_DE_CHILE.some((item) => item.region === inmueble.region) && <option value={inmueble.region}>{inmueble.region}</option>}
+            {REGIONES_Y_COMUNAS_DE_CHILE.map((item) => <option key={item.region} value={item.region}>{item.region}</option>)}
+          </select>
         </div>
 
         {/* Material de Construcción */}
@@ -143,14 +189,20 @@ export function InmuebleForm({ clientes, inmueble }: InmuebleFormProps) {
           <label htmlFor="material_construccion" className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
             Material de Construcción
           </label>
-          <input
-            type="text"
+          <select
             id="material_construccion"
             name="material_construccion"
             defaultValue={inmueble?.material_construccion || ''}
-            placeholder="Ej: Hormigón armado, Albañilería"
-            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
+            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+          >
+            <option value="">-- Seleccione un material --</option>
+            {inmueble?.material_construccion && !MATERIALES_DE_CONSTRUCCION.includes(inmueble.material_construccion) && (
+              <option value={inmueble.material_construccion}>{inmueble.material_construccion}</option>
+            )}
+            {MATERIALES_DE_CONSTRUCCION.map((material) => (
+              <option key={material} value={material}>{material}</option>
+            ))}
+          </select>
         </div>
 
         {/* Superficie m2 */}

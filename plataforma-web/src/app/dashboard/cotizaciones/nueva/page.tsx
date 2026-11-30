@@ -63,6 +63,7 @@ async function NuevaCotizacionContent({ searchParams }: PageProps) {
         </div>
 
         <CotizacionFormView 
+          key={cotizacion.id}
           proyectoId={cotizacion.proyecto_id} 
           initialCotizacion={cotizacion} 
           levantamiento={levantamiento}

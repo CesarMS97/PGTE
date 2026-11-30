@@ -21,10 +21,12 @@ import {
   STORAGE_LIST_KEY,
   TTL_24_HORAS,
 } from '@/components/cotizaciones/CotizacionesRapidasListado';
+import { CATEGORIAS_COTIZACION, etiquetaCategoriaCotizacion, subcategoriasDeCotizacion, type CategoriaCotizacion } from '@/data/categoriasCotizacion';
 
 interface ItemRapido {
   id: string;
-  tipo: 'material' | 'mano_obra' | 'otro';
+  tipo: CategoriaCotizacion;
+  subcategoria?: string;
   descripcion: string;
   cantidad: number;
   precio_unitario: number;
@@ -92,10 +94,12 @@ export function CotizacionRapidaView() {
 
   // Ítems del presupuesto activo
   const [items, setItems] = useState<ItemRapido[]>([]);
-  const [tipo, setTipo] = useState<'material' | 'mano_obra' | 'otro'>('material');
+  const [tipo, setTipo] = useState<CategoriaCotizacion>('material');
+  const [subcategoria, setSubcategoria] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [cantidadStr, setCantidadStr] = useState('1');
   const [precioStr, setPrecioStr] = useState('');
+  const subcategorias = subcategoriasDeCotizacion(tipo);
 
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const pdfRef = useRef<HTMLDivElement>(null);
@@ -301,6 +305,7 @@ export function CotizacionRapidaView() {
     const nuevoItem: ItemRapido = {
       id: generarId(),
       tipo,
+      subcategoria,
       descripcion: descripcion.trim(),
       cantidad: cantNum,
       precio_unitario: precioNum,
@@ -308,6 +313,7 @@ export function CotizacionRapidaView() {
     };
 
     setItems((prev) => [...prev, nuevoItem]);
+    setSubcategoria('');
     setDescripcion('');
     setCantidadStr('1');
     setPrecioStr('');
@@ -499,14 +505,24 @@ export function CotizacionRapidaView() {
             <label className="block text-slate-600 font-semibold mb-1">Categoría</label>
             <select
               value={tipo}
-              onChange={(e) => setTipo(e.target.value as 'material' | 'mano_obra' | 'otro')}
+              onChange={(e) => { setTipo(e.target.value as CategoriaCotizacion); setSubcategoria(''); }}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-medium text-slate-800 focus:bg-white transition-colors"
             >
-              <option value="material">Material / Insumo</option>
-              <option value="mano_obra">Mano de Obra</option>
-              <option value="otro">Otro Costo</option>
+              {CATEGORIAS_COTIZACION.map((categoria) => (
+                <option key={categoria.valor} value={categoria.valor}>{categoria.etiqueta}</option>
+              ))}
             </select>
           </div>
+
+          {subcategorias.length > 0 && (
+            <div>
+              <label className="block text-slate-600 font-semibold mb-1">Subcategoría <span className="font-normal text-slate-400">(opcional)</span></label>
+              <select value={subcategoria} onChange={(e) => setSubcategoria(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-medium text-slate-800 focus:bg-white transition-colors">
+                <option value="">Sin subcategoría</option>
+                {subcategorias.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </div>
+          )}
 
           <div className="md:col-span-2">
             <label className="block text-slate-600 font-semibold mb-1">Descripción del Ítem</label>
@@ -620,7 +636,8 @@ export function CotizacionRapidaView() {
                 items.map((item) => (
                   <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="p-3 font-bold uppercase text-slate-500 text-[10px]">
-                      {item.tipo === 'mano_obra' ? 'Mano de Obra' : item.tipo}
+                      {etiquetaCategoriaCotizacion(item.tipo)}
+                      {item.subcategoria && <span className="mt-1 block normal-case font-medium text-slate-400">{item.subcategoria}</span>}
                     </td>
                     <td className="p-3 font-bold text-slate-900">{item.descripcion}</td>
                     <td className="p-3 text-center font-semibold text-slate-700">{item.cantidad}</td>
@@ -920,7 +937,7 @@ export function CotizacionRapidaView() {
                         textTransform: 'uppercase',
                       }}
                     >
-                      {item.tipo === 'mano_obra' ? 'MANO OBRA' : item.tipo}
+                      {etiquetaCategoriaCotizacion(item.tipo).toUpperCase()}
                     </td>
                     <td
                       style={{
