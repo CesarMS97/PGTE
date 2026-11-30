@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { deleteProyecto } from '@/services/proyectos.service';
+import { avanzarEstadoProyecto, deleteProyecto } from '@/services/proyectos.service';
 import { PrioridadBadge, EstadoBadge } from '@/components/proyectos/ProyectoBadges';
 import { VisitaFormModal } from '@/components/proyectos/VisitaFormModal';
 import { 
@@ -48,6 +48,16 @@ function formatearFechaChile(fecha: string | Date | null | undefined): string {
   return `${day}-${month}-${year}`;
 }
 
+const ETAPAS_PROYECTO = [
+  { estado: 'solicitado', etiqueta: 'Solicitud' },
+  { estado: 'visita_programada', etiqueta: 'Visita' },
+  { estado: 'levantamiento_realizado', etiqueta: 'Levantamiento' },
+  { estado: 'cotizacion_emitida', etiqueta: 'Cotización' },
+  { estado: 'cotizacion_aprobada', etiqueta: 'Aprobación' },
+  { estado: 'en_ejecucion', etiqueta: 'Ejecución' },
+  { estado: 'finalizado', etiqueta: 'Finalizado' },
+];
+
 interface ProyectoDetalleTabsProps {
   proyecto: any;
 }
@@ -57,6 +67,7 @@ export function ProyectoDetalleTabs({ proyecto }: ProyectoDetalleTabsProps) {
   const [activeTab, setActiveTab] = useState<'general' | 'visitas' | 'levantamientos'>('general');
   const [isVisitaModalOpen, setIsVisitaModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isUpdatingState, setIsUpdatingState] = useState(false);
 
   const inmueble = proyecto.inmuebles;
   const cliente = inmueble?.clientes;
@@ -69,6 +80,8 @@ export function ProyectoDetalleTabs({ proyecto }: ProyectoDetalleTabsProps) {
 
   const visitaPendienteLevantamiento = visitas.find((v: any) => !v.levantamientos) || visitas[0];
   const fechaRealProyecto = proyecto.fecha_solicitud || proyecto.created_at;
+  const estadoParaProgreso = proyecto.estado === 'en_proceso' ? 'en_ejecucion' : proyecto.estado;
+  const indiceEtapaActual = ETAPAS_PROYECTO.findIndex((etapa) => etapa.estado === estadoParaProgreso);
 
   const handleDelete = async () => {
     if (!window.confirm('¿Estás seguro de que deseas eliminar este proyecto? Esta acción no se puede deshacer.')) {
@@ -89,6 +102,20 @@ export function ProyectoDetalleTabs({ proyecto }: ProyectoDetalleTabsProps) {
       alert('Ocurrió un error inesperado al eliminar el proyecto.');
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleAvanzarEstado = async (siguienteEstado: string, mensaje: string) => {
+    if (!window.confirm(mensaje)) return;
+    setIsUpdatingState(true);
+    try {
+      const res = await avanzarEstadoProyecto(proyecto.id, siguienteEstado);
+      if (res.success) router.refresh();
+      else alert(res.error || 'No se pudo actualizar el estado del proyecto.');
+    } catch {
+      alert('Ocurrió un error al actualizar el estado del proyecto.');
+    } finally {
+      setIsUpdatingState(false);
     }
   };
 
@@ -218,6 +245,42 @@ export function ProyectoDetalleTabs({ proyecto }: ProyectoDetalleTabsProps) {
               📅 Solicitado: {formatearFechaChile(fechaRealProyecto)}
             </span>
 
+            {proyecto.estado === 'cotizacion_emitida' && (
+              <button
+                type="button"
+                onClick={() => handleAvanzarEstado('cotizacion_aprobada', '¿Confirmas que el cliente aprobó esta cotización?')}
+                disabled={isUpdatingState}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-800 bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                {isUpdatingState ? 'Actualizando...' : 'Aprobar cotización'}
+              </button>
+            )}
+
+            {proyecto.estado === 'cotizacion_aprobada' && (
+              <button
+                type="button"
+                onClick={() => handleAvanzarEstado('en_ejecucion', '¿Confirmas el inicio de los trabajos?')}
+                disabled={isUpdatingState}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                {isUpdatingState ? 'Actualizando...' : 'Iniciar trabajo'}
+              </button>
+            )}
+
+            {proyecto.estado === 'en_ejecucion' && (
+              <button
+                type="button"
+                onClick={() => handleAvanzarEstado('finalizado', '¿Confirmas que los trabajos del proyecto finalizaron?')}
+                disabled={isUpdatingState}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                {isUpdatingState ? 'Actualizando...' : 'Finalizar proyecto'}
+              </button>
+            )}
+
             <button
               onClick={handleDelete}
               disabled={isDeleting}
@@ -229,6 +292,31 @@ export function ProyectoDetalleTabs({ proyecto }: ProyectoDetalleTabsProps) {
             </button>
           </div>
         </div>
+
+        {proyecto.estado !== 'cancelado' && indiceEtapaActual >= 0 && (
+          <div className="mt-6 border-t border-slate-100 pt-5">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Progreso del proyecto</p>
+            <ol className="flex w-full overflow-x-auto pb-1">
+              {ETAPAS_PROYECTO.map((etapa, indice) => {
+                const completada = indice <= indiceEtapaActual;
+                const actual = indice === indiceEtapaActual;
+                return (
+                  <li key={etapa.estado} className="flex min-w-24 flex-1 items-center last:flex-none">
+                    <div className="flex flex-col items-center text-center">
+                      <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${actual ? 'bg-indigo-600 text-white ring-4 ring-indigo-100' : completada ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-400'}`}>
+                        {completada ? '✓' : indice + 1}
+                      </span>
+                      <span className={`mt-2 whitespace-nowrap text-[10px] font-medium ${actual ? 'text-indigo-700' : completada ? 'text-emerald-700' : 'text-slate-400'}`}>{etapa.etiqueta}</span>
+                    </div>
+                    {indice < ETAPAS_PROYECTO.length - 1 && (
+                      <span className={`mx-2 mb-5 h-0.5 flex-1 ${indice < indiceEtapaActual ? 'bg-emerald-400' : 'bg-slate-200'}`} />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        )}
 
         {/* Resumen Inmueble / Cliente */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6 pt-6 border-t border-slate-100 text-sm">
