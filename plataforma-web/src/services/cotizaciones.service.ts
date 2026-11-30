@@ -12,6 +12,7 @@ const TIPOS_ITEM = CATEGORIAS_COTIZACION.map((categoria) => categoria.valor);
 function serializarItem(item: {
   id: string;
   tipo: string;
+  subcategoria: string | null;
   descripcion: string;
   cantidad: any;
   unidad: string | null;
@@ -22,6 +23,7 @@ function serializarItem(item: {
   return {
     id: item.id,
     tipo: item.tipo,
+    subcategoria: item.subcategoria,
     descripcion: item.descripcion,
     cantidad: Number(item.cantidad),
     unidad: item.unidad,
@@ -249,6 +251,7 @@ export async function agregarItemCotizacion(formData: {
   cotizacionId: string;
   proyectoId?: string;
   tipo: string;
+  subcategoria?: string;
   descripcion: string;
   cantidad: number;
   unidad?: string;
@@ -274,6 +277,7 @@ export async function agregarItemCotizacion(formData: {
     const cotizacionValida = await prisma.cotizaciones.findFirst({
       where: {
         id: formData.cotizacionId,
+        estado: 'borrador',
         proyectos: { inmuebles: { clientes: filtroClientes(ctx) } },
       },
       select: { id: true },
@@ -289,6 +293,7 @@ export async function agregarItemCotizacion(formData: {
         data: {
           cotizacion_id: formData.cotizacionId,
           tipo,
+          subcategoria: formData.subcategoria?.trim().slice(0, 100) || null,
           descripcion,
           cantidad,
           unidad: formData.unidad || 'global',
@@ -307,6 +312,55 @@ export async function agregarItemCotizacion(formData: {
   }
 }
 
+export async function actualizarItemCotizacion(formData: {
+  itemId: string;
+  cotizacionId: string;
+  tipo: string;
+  subcategoria?: string;
+  descripcion: string;
+  cantidad: number;
+  unidad?: string;
+  precioUnitario: number;
+}) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No hay una sesión activa.' };
+
+    const descripcion = formData.descripcion?.trim();
+    const cantidad = Number(formData.cantidad);
+    const precio = Number(formData.precioUnitario);
+    if (!descripcion) return { success: false, error: 'La descripción es obligatoria.' };
+    if (!Number.isFinite(cantidad) || cantidad <= 0) return { success: false, error: 'La cantidad debe ser mayor a 0.' };
+    if (!Number.isFinite(precio) || precio < 0) return { success: false, error: 'El precio unitario no es válido.' };
+
+    const tipo = TIPOS_ITEM.some((tipoPermitido) => tipoPermitido === formData.tipo) ? formData.tipo : 'otro';
+    const { count } = await prisma.cotizacion_items.updateMany({
+      where: {
+        id: formData.itemId,
+        cotizacion_id: formData.cotizacionId,
+        cotizaciones: { estado: 'borrador', proyectos: { inmuebles: { clientes: filtroClientes(ctx) } } },
+      },
+      data: {
+        tipo,
+        subcategoria: formData.subcategoria?.trim().slice(0, 100) || null,
+        descripcion,
+        cantidad,
+        unidad: formData.unidad || 'global',
+        precio_unitario: precio,
+        subtotal: Math.round(cantidad * precio * 100) / 100,
+      },
+    });
+    if (count === 0) return { success: false, error: 'El ítem no existe o la cotización ya fue emitida.' };
+
+    await recalcularTotales(formData.cotizacionId);
+    const item = await prisma.cotizacion_items.findUnique({ where: { id: formData.itemId } });
+    return item ? { success: true, item: serializarItem(item) } : { success: false, error: 'No se pudo recuperar el ítem actualizado.' };
+  } catch (error) {
+    console.error('Error actualizando el ítem:', error);
+    return { success: false, error: 'No se pudo actualizar el ítem.' };
+  }
+}
+
 export async function eliminarItemCotizacion(itemId: string, cotizacionId: string) {
   try {
     const ctx = await obtenerContextoUsuarioActual();
@@ -317,6 +371,7 @@ export async function eliminarItemCotizacion(itemId: string, cotizacionId: strin
         id: itemId,
         cotizacion_id: cotizacionId,
         cotizaciones: {
+          estado: 'borrador',
           proyectos: { inmuebles: { clientes: filtroClientes(ctx) } },
         },
       },
@@ -334,6 +389,57 @@ export async function eliminarItemCotizacion(itemId: string, cotizacionId: strin
   }
 }
 
+export async function duplicarCotizacion(cotizacionId: string) {
+  try {
+    const ctx = await obtenerContextoUsuarioActual();
+    if (!ctx) return { success: false, error: 'No hay una sesión activa.' };
+
+    const original = await prisma.cotizaciones.findFirst({
+      where: { id: cotizacionId, estado: 'generada', proyectos: { inmuebles: { clientes: filtroClientes(ctx) } } },
+      include: { cotizacion_items: true },
+    });
+    if (!original) return { success: false, error: 'Solo puedes duplicar cotizaciones emitidas a las que tienes acceso.' };
+
+    const versionMasReciente = await prisma.cotizaciones.aggregate({
+      where: { proyecto_id: original.proyecto_id, numero: original.numero },
+      _max: { version: true },
+    });
+    const copia = await prisma.cotizaciones.create({
+      data: {
+        proyecto_id: original.proyecto_id,
+        numero: original.numero,
+        version: (versionMasReciente._max.version ?? original.version) + 1,
+        estado: 'borrador',
+        subtotal_materiales: original.subtotal_materiales,
+        subtotal_mano_obra: original.subtotal_mano_obra,
+        otros_costos: original.otros_costos,
+        impuestos_monto: original.impuestos_monto,
+        total: original.total,
+        observaciones: original.observaciones,
+        cotizacion_items: {
+          create: original.cotizacion_items.map((item) => ({
+            tipo: item.tipo,
+            subcategoria: item.subcategoria,
+            descripcion: item.descripcion,
+            cantidad: item.cantidad,
+            unidad: item.unidad,
+            precio_unitario: item.precio_unitario,
+            subtotal: item.subtotal,
+            observaciones: item.observaciones,
+          })),
+        },
+      },
+      select: { id: true, proyecto_id: true },
+    });
+    revalidatePath('/dashboard/cotizaciones');
+    revalidatePath(`/dashboard/cotizaciones/nueva`);
+    return { success: true, data: copia };
+  } catch (error) {
+    console.error('Error duplicando cotización:', error);
+    return { success: false, error: 'No se pudo duplicar la cotización.' };
+  }
+}
+
 export async function finalizarCotizacion(cotizacionId: string) {
   try {
     const ctx = await obtenerContextoUsuarioActual();
@@ -342,6 +448,7 @@ export async function finalizarCotizacion(cotizacionId: string) {
     const cotizacion = await prisma.cotizaciones.findFirst({
       where: {
         id: cotizacionId,
+        estado: 'borrador',
         proyectos: { inmuebles: { clientes: filtroClientes(ctx) } },
       },
       select: { proyecto_id: true },

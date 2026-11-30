@@ -16,6 +16,7 @@ import {
 interface ItemRapido {
   id: string;
   tipo: CategoriaCotizacion;
+  subcategoria?: string;
   descripcion: string;
   cantidad: number;
   precio_unitario: number;

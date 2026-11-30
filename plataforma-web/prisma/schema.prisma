@@ -644,6 +644,7 @@ model cotizacion_items {
   id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   cotizacion_id   String       @db.Uuid
   tipo            String       @db.VarChar(30)
+  subcategoria    String?      @db.VarChar(100)
   descripcion     String       @db.VarChar(250)
   cantidad        Decimal      @default(1) @db.Decimal(12, 3)
   unidad          String?      @db.VarChar(30)
