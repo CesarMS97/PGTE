@@ -753,9 +753,6 @@ export function CotizacionFormView({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #0f172a', paddingBottom: '15px', marginBottom: '20px' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '5px' }}>
-                  <div style={{ background: '#2563eb', color: '#ffffff', padding: '6px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    ⚡
-                  </div>
                   <h1 style={{ fontSize: '18px', fontWeight: 'bold', color: '#0f172a', margin: '0' }}>PGTE</h1>
                 </div>
                 <p style={{ fontSize: '10px', color: '#64748b', margin: '0' }}>Plataforma de Gestión Técnica Eléctrica</p>
@@ -774,7 +771,7 @@ export function CotizacionFormView({
                   Técnico / Empresa Proveedora
                 </div>
                 <div style={{ padding: '10px', lineHeight: '1.4' }}>
-                  <p style={{ margin: '0 0 3px 0' }}><strong>Nombre:</strong> Marcelo Tapia</p>
+                  <p style={{ margin: '0 0 3px 0' }}><strong>Nombre:</strong> Cesar Moreno</p>
                   <p style={{ margin: '0 0 3px 0' }}><strong>Especialidad:</strong> Instalador / Técnico Eléctrico</p>
                   <p style={{ margin: '0 0 3px 0' }}><strong>Proyecto:</strong> {proyectoTitulo}</p>
                 </div>
